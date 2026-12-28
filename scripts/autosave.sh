@@ -33,6 +33,8 @@ dump() {
 }
 # How many elements on screen have exactly this text (a pattern).
 seen() { dump | grep -cE " text=\"$1\"" || true; }
+# The same for the note open on screen, with words anywhere in its own text. A group can be named after them too.
+in_note() { dump | grep -cE " text=\"[^\"]*$1[^\"]*\".*EditText" || true; }
 tap_label() {
   local box="" i x1 y1 x2 y2
   for i in 1 2 3; do
@@ -51,6 +53,10 @@ end_engram() {
   [ -n "$pid" ] && adb shell "su 0 kill -9 $pid"
   sleep 2
   [ -z "$(adb shell pidof "$PKG" | tr -d '\r')" ] || echo "Engram is still running after being closed"
+}
+# Types a word and ends Engram a moment after its last letter, all on the phone, so that adb's own delays don't count.
+type_and_end() { # word, seconds
+  adb shell "p=\$(pidof $PKG); input text $1; sleep $2; su 0 kill -9 \$p"; sleep 2
 }
 start_again() { launch; sleep 10; }
 expect() { # what, wanted, got
@@ -112,14 +118,36 @@ open "engram://latest"; sleep 6
 adb shell input tap 400 540; sleep 2
 adb shell "input text editedmango; input keyevent 3"; sleep 3; end_engram; start_again
 open "engram://latest"; sleep 6; shot 61b-edit-kept
-expect "an edit made just before switching is kept" 1 "$(seen '[^\"]*editedmango[^\"]*')"
+expect "an edit made just before switching is kept" 1 "$(in_note editedmango)"
 hide_keyboard; key 4; sleep 1
 
-# 4. Closed while still on screen (a crash, the battery): all but the last moment is kept.
+# 4. Closed while still on screen (a crash, the battery).
 open "engram://compose"; sleep 5
 words "Pear front"; key 66; sleep 1; words "written then frontpear"; sleep 4
 end_engram; start_again
 expect "a note is kept when Engram is closed on screen, once" 1 "$(notes frontpear 'Pear front')"
+
+# The same right after the last word: a new note, then one that was already saved.
+open "engram://compose"; sleep 5
+words "Lychee fast"; key 66; sleep 1
+type_and_end fastlychee 0.8; start_again
+expect "a new note has the words typed just before Engram was closed on screen" 1 "$(notes fastlychee 'Lychee fast')"
+open "engram://latest"; sleep 6
+adb shell input tap 400 540; sleep 2
+type_and_end editedlychee 0.8; start_again
+open "engram://latest"; sleep 6; shot 61c-edit-kept-on-screen
+expect "a saved note has the words typed just before Engram was closed on screen" 1 "$(in_note editedlychee)"
+hide_keyboard; key 4; sleep 1
+
+# A title changed just before the end: other notes that name it follow at the next launch.
+open "engram://compose?title=Pointer&text=see%20%5B%5BPapaya%5D%5D"; sleep 6; words " papayalink "; hide_keyboard; key 4; sleep 4
+open "engram://compose?title=Papaya"; sleep 6; words "plainwords"; hide_keyboard; key 4; sleep 4
+open "engram://latest"; sleep 6
+tap_label "Papaya"; sleep 2; key 123; sleep 1
+type_and_end tree 0.8; start_again
+open "engram://search?q=papayalink"; sleep 5; shot 61d-renamed
+expect "a note that names a renamed one follows it" 1 "$(seen '[^\"]*\[\[Papayatree\]\][^\"]*')"
+hide_keyboard; key 4; sleep 1
 
 # 5. Away and back, more words, away again, back: one note, with all of it.
 open "engram://compose"; sleep 5
